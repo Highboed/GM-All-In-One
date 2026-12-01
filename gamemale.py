@@ -375,6 +375,11 @@ class Gamemale:
         self.verbose = verbose
         self.hostname = hostname
         self.run_mode = (run_mode or "full").lower()
+        # 兜底运行（signin.yml 的第三个 cron，北京 20:17）。
+        # 主任务是 00:17 的全量，但 GitHub 的定时任务在队列拥堵时会被直接丢弃
+        # （2026-12-01 就丢过一次，当天没签上）。兜底那次如果发现今天早签过了，
+        # 就不必再发一封一模一样的邮件。
+        self.is_backup = os.environ.get("GM_BACKUP") == "1"
         self.uids = uids or list(DEFAULT_UIDS)
 
         self.main_logger = setup_logger("GameMale", verbose)
@@ -1296,7 +1301,12 @@ class Gamemale:
             ok = False
         finally:
             if send_mail:
-                self.send_notification()
+                # 兜底那次撞上「今天已经签过」，说明主任务早就跑完了，
+                # 再发一封同样的报告只是噪音。真正补上的那天照常发。
+                if self.is_backup and str(self.sign_result).startswith("今日已签到"):
+                    self.main_logger.info("兜底运行：今天已签到，跳过邮件")
+                else:
+                    self.send_notification()
             self.gate.close()
         self.main_logger.info("=== 任务结束（%s）===" % ("成功" if ok else "存在失败项"))
         return ok
