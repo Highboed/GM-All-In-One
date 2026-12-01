@@ -1285,8 +1285,16 @@ class Gamemale:
                     self.fetch_sign_stats()
                 else:
                     self.sign_gamemale()
-                    self.daily_exchange()
-                    self.execute_interactive_tasks()
+                    # 兜底那次如果发现今天早就签过，说明主任务正常跑完了：
+                    # 抽奖和互动作业它那天已经做过一遍，再跑一遍既没有奖励，
+                    # 又容易踩到站点的重复操作风控（这正是当初加轻量模式的原因）。
+                    if self.is_backup and str(self.sign_result).startswith("今日已签到"):
+                        self.main_logger.info("兜底运行：今日已签到，跳过抽奖与互动作业")
+                        self.exchange_result = "兜底运行（今日已签，跳过）"
+                        self.task_result = "兜底运行（今日已签，跳过）"
+                    else:
+                        self.daily_exchange()
+                        self.execute_interactive_tasks()
                     # 签到失败必须让整个任务判失败。否则 Actions 亮绿勾、邮件里
                     # 写「📌 总体: 成功」，而当天根本没签上 —— 用户只能靠翻
                     # artifact 才发现，连签可能已经断了。
