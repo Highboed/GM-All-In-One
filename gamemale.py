@@ -105,7 +105,7 @@ from gm_gate import (
 # 而 Cookie / 蜘蛛模式全程用不到验证码识别，早导入只是白等，
 # 还会在 CI 日志里多刷一条 onnxruntime 的 PCI bus 无害警告。
 ddddocr = None
-_DDDDDOCR_IMPORT_ERROR = None
+_DDDDOCR_IMPORT_ERROR = None
 
 
 def _load_ddddocr():
