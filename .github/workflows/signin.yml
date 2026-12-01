@@ -3,11 +3,15 @@ name: 'GameMale Auto Sign-in'
 # 触发方式
 #  - 每天 00:17（北京时间）全量：破门 → 登录 → 签到 → 抽奖 → 互动 → 抓资产 → 发邮件
 #  - 每天 14:43（北京时间）轻量：只做 破门 → 登录 → 抓资产 → 发邮件，避免重复互动触发风控
+#  - 每天 20:17（北京时间）兜底：全量。GitHub 队列拥堵时会直接丢弃定时任务
+#    （2026-12-01 的 00:17 全量就被丢过一次，当天没签上），这一次负责补签；
+#    如果当天早就签过了，脚本会跳过邮件，不刷屏。
 #  - 也支持在 Actions 页面手动 Run workflow（可选 full / light / check）
 on:
   schedule:
     - cron: '17 16 * * *'   # UTC 16:17 = 北京 00:17
     - cron: '43 6 * * *'    # UTC 06:43 = 北京 14:43
+    - cron: '17 12 * * *'   # UTC 12:17 = 北京 20:17（兜底）
   workflow_dispatch:
     inputs:
       mode:
@@ -43,6 +47,9 @@ jobs:
     env:
       # 定时任务：第二个 cron 走轻量模式；手动触发则用输入值
       GM_RUN_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode) || (github.event.schedule == '43 6 * * *' && 'light') || 'full' }}
+      # 第三个 cron（北京 20:17）是兜底：主任务被 GitHub 丢弃时由它补签。
+      # 传下去只为了一件事——如果当天早就签过，跳过邮件，避免每天多一封重复报告。
+      GM_BACKUP: ${{ github.event.schedule == '17 12 * * *' && '1' || '0' }}
       # runner 用户运行 Chromium 时建议关闭沙箱（上游原版也是这么做的）
       GM_CHROME_NO_SANDBOX: '1'
       # 强制有头：配合下面的 xvfb-run 提供虚拟显示器。
@@ -143,6 +150,8 @@ jobs:
           GM_GATE_COOKIE: ${{ secrets.GM_GATE_COOKIE }}
           # 爬虫 UA 可覆盖（站点会拉黑 UA；不配则用内置候选表，当前首选 Bingbot）
           GM_SPIDER_UA: ${{ secrets.GM_SPIDER_UA }}
+          # 标记本次是否为兜底运行（第三个 cron）。为 1 且当天已签过时不发邮件。
+          GM_BACKUP: ${{ github.event.schedule == '17 12 * * *' && '1' || '0' }}
           # 浏览器兜底的成本必须压住：上游默认 3 次 × 90 秒 ≈ 5 分钟。
           # 实测它「能过但不稳」（2026-09-23 有过一次 idle->interaction_required->点击->通过的完整成功），
           # 所以保留 1 次机会；1 次 × 75 秒足够走完「加载 -> 点击 -> 通过」，
