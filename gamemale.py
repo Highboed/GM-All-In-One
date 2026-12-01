@@ -441,13 +441,32 @@ class Gamemale:
     def _url(self, path):
         return "https://%s%s" % (self.hostname, path)
 
+    # formhash 在多数 Discuz 页面的隐藏 input 里都有一份，不必死守 forum.php。
+    # 2026-12-01 实测：Bingbot UA + 登录 Cookie 请求 /forum.php 会返回 403
+    # （119 字节拦截页，里面没有 formhash），而 /home.php?mod=spacecp 与
+    # /k_misign-sign.html 正常。只认 forum.php 会让整条写操作链
+    # （签到 / 抽奖 / 打招呼 / 你画我猜）全部失效，且表面上跑得"很成功"。
+    FORMHASH_PATHS = (
+        "/home.php?mod=spacecp",
+        "/k_misign-sign.html",
+        "/forum.php",
+        "/index.php",
+    )
+
     def refresh_formhash(self):
         """从论坛页面提取全局 formhash（所有写操作都要带）。"""
-        text = self.sess.get(self._url("/forum.php")).text or ""
-        m = re.search(r'<input type="hidden" name="formhash" value="(.+?)"', text)
-        if m:
-            self.post_formhash = m.group(1)
-            return self.post_formhash
+        for path in self.FORMHASH_PATHS:
+            try:
+                text = self.sess.get(self._url(path)).text or ""
+            except Exception as exc:  # noqa: BLE001
+                self.main_logger.debug("取 formhash 失败（%s）: %r" % (path, exc))
+                continue
+            m = re.search(r'name="formhash"\s+value="([^"]+)"', text)
+            if m:
+                self.post_formhash = m.group(1)
+                self.main_logger.debug("formhash 取自 %s" % path)
+                return self.post_formhash
+            self.main_logger.debug("%s 里没有 formhash（%d 字节）" % (path, len(text)))
         return None
 
     # ---------------------------------------------------------- 过门
@@ -788,6 +807,7 @@ class Gamemale:
         self.exchange_logger.info("执行日常卡片抽奖...")
         if not self.post_formhash:
             self.exchange_result = "失败：缺少 formhash"
+            self.exchange_logger.error(self.exchange_result)
             return
         url = self._url("/plugin.php?id=it618_award:ajax&ac=getaward&formhash=%s&_=%d"
                         % (self.post_formhash, int(time.time() * 1000)))
@@ -1262,6 +1282,11 @@ class Gamemale:
                     self.sign_gamemale()
                     self.daily_exchange()
                     self.execute_interactive_tasks()
+                    # 签到失败必须让整个任务判失败。否则 Actions 亮绿勾、邮件里
+                    # 写「📌 总体: 成功」，而当天根本没签上 —— 用户只能靠翻
+                    # artifact 才发现，连签可能已经断了。
+                    if str(self.sign_result).startswith(("失败", "异常")):
+                        ok = False
                 self.fetch_assets()
                 if not self.assets_ok:
                     ok = False
