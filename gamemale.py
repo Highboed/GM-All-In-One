@@ -742,8 +742,25 @@ class Gamemale:
             return
         url = self._url("/k_misign-sign.html?operation=qiandao&format=button&formhash=%s"
                         % self.post_formhash)
-        try:
-            res = self.sess.get(url).text or ""
+        # 签到接口是幂等的（重复请求只会回「今日已签到」），所以超时/断连可以放心重试。
+        # 实测 2026-12-21 00:17 遇到过一次 curl(28) 30 秒 0 字节超时，直接判失败，
+        # 之后又靠 01:21 的兜底任务补签。这里把「一次超时 = 失败」改成最多试 3 次。
+        res = None
+        last_exc = None
+        for attempt in range(1, 4):
+            try:
+                res = self.sess.get(url, timeout=20).text or ""
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                self.sign_logger.warning(
+                    "签到请求失败（第 %d/3 次）: %r" % (attempt, exc))
+                if attempt < 3:
+                    time.sleep(3)
+        if res is None:
+            self.sign_result = "异常: %r" % last_exc
+            self.sign_logger.error("签到异常: %r" % last_exc)
+        else:
             if "签到成功" in res:
                 self.sign_result = "签到成功"
             elif "已签" in res:
@@ -753,9 +770,6 @@ class Gamemale:
             else:
                 self.sign_result = "未知响应状态"
             self.sign_logger.info("签到结果: %s" % self.sign_result)
-        except Exception as exc:  # noqa: BLE001
-            self.sign_result = "异常: %r" % exc
-            self.sign_logger.error("签到异常: %r" % exc)
         # 放在「签到动作之后」抓，才算上今天这一天
         self.fetch_sign_stats()
 
